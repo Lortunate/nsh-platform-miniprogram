@@ -25,6 +25,21 @@
   mode="{{node.im ? node.im.mode : 'aspectFill'}}"
   catchtap="{{node.p ? 'onTap' : ''}}"
 />
+<video
+  wx:elif="{{node.k === 'video'}}"
+  id="nsh-v-{{node.id}}"
+  class="n"
+  style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
+  src="{{node.vd ? node.vd.src : ''}}"
+  poster="{{node.vd ? node.vd.poster : ''}}"
+  autoplay="{{node.vd ? node.vd.autoplay : false}}"
+  loop="{{node.vd ? node.vd.loop : false}}"
+  muted="{{node.vd ? node.vd.muted : false}}"
+  controls="{{node.vd ? node.vd.controls : true}}"
+  object-fit="{{node.vd ? node.vd.fit : 'contain'}}"
+  bindended="onVideoEnded"
+  binderror="onVideoError"
+/>
 <view
   wx:elif="{{node.k === 'input'}}"
   class="n"
@@ -44,6 +59,7 @@
       auto-focus="{{node.in.auto}}"
       confirm-type="{{node.in.confirm}}"
       confirm-hold="{{node.in.hold}}"
+      adjust-position="{{false}}"
       show-confirm-bar="{{false}}"
       disable-default-padding="{{true}}"
       bindinput="onInput"
@@ -66,6 +82,7 @@
       auto-focus="{{node.in.auto}}"
       confirm-type="{{node.in.confirm}}"
       confirm-hold="{{node.in.hold}}"
+      adjust-position="{{false}}"
       bindinput="onInput"
       bindconfirm="onConfirm"
       bindfocus="onFocus"

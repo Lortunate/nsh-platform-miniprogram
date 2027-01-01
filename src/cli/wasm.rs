@@ -75,6 +75,11 @@ pub(crate) fn imports(module: &[u8]) -> anyhow::Result<Vec<(String, String)>> {
                     2 => limits(module, &mut at)?,
                     // A global: value type and mutability.
                     3 => at += 2,
+                    // A tag: attribute and type index.
+                    4 => {
+                        at += 1;
+                        leb(module, &mut at)?;
+                    }
                     _ => bail!("unknown import kind {kind}"),
                 }
             }
