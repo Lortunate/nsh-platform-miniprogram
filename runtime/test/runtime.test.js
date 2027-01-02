@@ -257,3 +257,33 @@ test('inline image store tracks data URIs, host-mounted buffer/file handles, and
     globalThis.wx = prevWx
   }
 })
+
+test('inline image files of a launch that was killed are cleared by the next one', () => {
+  const files = new Set()
+  const prevWx = globalThis.wx
+  globalThis.wx = {
+    env: { USER_DATA_PATH: '/usr' },
+    createOffscreenCanvas: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }),
+    getFileSystemManager: () => ({
+      rmdirSync(dir, recursive) {
+        assert.equal(recursive, true)
+        for (const file of files) if (file.startsWith(`${dir}/`)) files.delete(file)
+      },
+      mkdirSync() {},
+      writeFileSync: (file) => files.add(file),
+      unlinkSync: (file) => files.delete(file),
+    }),
+  }
+  try {
+    files.add('/usr/the-app-s-own.txt')
+    for (let launch = 0; launch < 3; launch++) {
+      // No `clear()`: the process ends without `app.stop()`.
+      const store = createInlineImageStore(wxHost())
+      assert.equal(store.mount('data:image/svg+xml;nsh-key=a', 'svg', new Uint8Array(8)), true)
+      assert.equal(store.mount('data:image/svg+xml;nsh-key=b', 'svg', new Uint8Array(8)), true)
+      assert.equal(files.size, 3)
+    }
+  } finally {
+    globalThis.wx = prevWx
+  }
+})

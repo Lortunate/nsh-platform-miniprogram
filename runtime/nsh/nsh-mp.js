@@ -349,6 +349,11 @@ function wxHost() {
       if (!base || !fs || typeof fs.writeFileSync !== 'function') return null
       const dir = `${base}/nsh-img`
       if (!inlineDirReady) {
+        // WeChat can end the process without a stop, and keeps these files:
+        // clear what an earlier launch left behind.
+        try {
+          fs.rmdirSync(dir, true)
+        } catch {}
         try {
           fs.mkdirSync(dir, true)
         } catch {}
