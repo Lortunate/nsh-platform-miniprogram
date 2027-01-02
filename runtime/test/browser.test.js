@@ -755,3 +755,67 @@ test(
     }
   },
 )
+
+test('bordered TSX view carries border custom properties and bd flag on s op and clears them on update', { skip: !wasmPath }, async () => {
+  const wasmBytes = fs.readFileSync(wasmPath)
+  const { host, errors } = makeWasmHost(wasmBytes)
+  const page = { setData() {} }
+  let app = null
+  try {
+    app = await start(page, host, wasmPath, {
+      mode: 'tsx',
+      appId: 'com.example.mp.border',
+      capabilities: '',
+      loadEntry() {
+        const rt = require('../nsh/facades/nsh-rt.js')
+        const nsh = require('../nsh/facades/nsh.js')
+        const bordered = nsh.signal(true)
+        nsh.mount(() => {
+          const box = rt.element('view')
+          rt.prop(box, 'onPress', () => bordered.set(!bordered()))
+          rt.bindProp(box, 'style', () => ({
+            width: 48,
+            height: 48,
+            borderRadius: 12,
+            borderWidth: bordered() ? 1 : 0,
+            borderColor: '#112233',
+          }))
+          const inner = rt.element('view')
+          rt.prop(inner, 'style', { width: 24, height: 24 })
+          const nestedBordered = rt.element('view')
+          rt.prop(nestedBordered, 'style', {
+            width: 12,
+            height: 12,
+            borderWidth: 2,
+            borderColor: '#ff0000',
+          })
+          rt.append(box, inner)
+          rt.append(box, nestedBordered)
+          return box
+        })
+      },
+    })
+
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(errors.length, 0, `unexpected runtime errors: ${errors.join('; ')}`)
+    const box = [...app.tree.nodes.values()].find((n) => n.p)
+    assert.ok(box, 'expected a pressable bordered view')
+    assert.equal(box.s.includes('border-top:'), false, `container style must exclude direct borders: ${box.s}`)
+    assert.ok(box.s.includes('border-radius:12px;'), `container style must keep border-radius: ${box.s}`)
+    assert.ok(box.s.includes('--bw:1px;--bc:rgb(17,34,51);'), `container style must encode border custom props: ${box.s}`)
+    assert.equal(box.bd, true)
+    assert.equal(box.c.length, 2)
+    assert.equal(Object.prototype.hasOwnProperty.call(box.c[0], 'bd'), false, 'plain child view must not allocate a bd field')
+    assert.equal(box.c[1].bd, true)
+    assert.ok(box.c[1].s.includes('--bw:2px;--bc:rgb(255,0,0);'))
+
+    app.event(box.id, 'onPress')
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(box.bd, false)
+    assert.equal(box.s.includes('--bw:'), false, `cleared style must omit --bw: ${box.s}`)
+    assert.equal(box.s.includes('--bc:'), false, `cleared style must omit --bc: ${box.s}`)
+    assert.equal(box.c[1].bd, true, 'nested bordered child stays bordered')
+  } finally {
+    if (app) app.stop()
+  }
+})

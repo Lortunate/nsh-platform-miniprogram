@@ -9,6 +9,7 @@ const { safeAreaOf } = require('../nsh/nsh-mp.js')
 
 const NODE_JS = path.join(__dirname, '../components/nsh-node/index.js')
 const NODE_WXML = path.join(__dirname, '../components/nsh-node/index.wxml')
+const NODE_WXSS = path.join(__dirname, '../components/nsh-node/index.wxss')
 
 test('safeAreaOf converts screen coordinates into page coordinates with a navigation bar', () => {
   // iPhone with native navigation bar (`screenTop` reported by WeChat).
@@ -155,4 +156,84 @@ test('nsh-node template sets stable video id and disables adjust-position on inp
   const input = wxml.match(/<input[\s\S]*?\/>/)
   assert.ok(textarea && textarea[0].includes('adjust-position="{{false}}"'))
   assert.ok(input && input[0].includes('adjust-position="{{false}}"'))
+})
+
+test('nsh-node draws borders via ::after on containers and .hl on leaf media without extra border views', () => {
+  const wxml = fs.readFileSync(NODE_WXML, 'utf8')
+  const wxss = fs.readFileSync(NODE_WXSS, 'utf8')
+
+  // No extra <view class="bd"> elements anywhere in the template.
+  assert.equal(wxml.includes('class="bd"'), false, 'template must not render extra .bd views')
+  assert.equal(wxss.includes('.bd'), false, 'stylesheet must not define obsolete .bd rule')
+
+  // Bordered scroll view wraps <scroll-view class="sv"> inside <view class="n hb">;
+  // borderless scroll view renders <scroll-view class="n"> directly with 0 wrapper views.
+  const borderedScrollEnd = wxml.indexOf("<scroll-view\n  wx:elif=\"{{node.k === 'scroll'}}\"")
+  assert.ok(borderedScrollEnd > 0, 'expected separate borderless <scroll-view> branch')
+  const borderedScroll = wxml.slice(0, borderedScrollEnd)
+  assert.match(
+    borderedScroll,
+    /<view[\s\S]*?wx:if="\{\{node\.k === 'scroll' && node\.bd\}\}"[\s\S]*?class="n hb"[\s\S]*?<scroll-view[\s\S]*?class="sv"[\s\S]*?<\/scroll-view>[\s\S]*?<\/view>/,
+  )
+  const imageStart = wxml.indexOf("<image\n  wx:elif=\"{{node.k === 'image'}}\"")
+  const plainScroll = wxml.slice(borderedScrollEnd, imageStart)
+  assert.match(
+    plainScroll,
+    /^<scroll-view\s+wx:elif="\{\{node\.k === 'scroll'\}\}"\s+class="n"[\s\S]*?<\/scroll-view>\s*$/,
+  )
+
+  // Leaf media elements toggle `.hl` without injecting node.bd into inline style.
+  const imageTag = wxml.match(/<image\s+wx:elif="\{\{node\.k === 'image'\}\}"[\s\S]*?\/>/)
+  const videoTag = wxml.match(/<video\s+wx:elif="\{\{node\.k === 'video'\}\}"[\s\S]*?\/>/)
+  assert.ok(imageTag && imageTag[0].includes("class=\"n {{node.bd ? 'hl' : ''}}\""))
+  assert.ok(videoTag && videoTag[0].includes("class=\"n {{node.bd ? 'hl' : ''}}\""))
+  assert.equal(imageTag[0].includes('node.bd ||'), false)
+  assert.equal(videoTag[0].includes('node.bd ||'), false)
+
+  // Input and default view branches toggle `.hb` directly with 0 extra wrapper views.
+  const inputStart = wxml.indexOf("wx:elif=\"{{node.k === 'input'}}\"")
+  const defaultStart = wxml.indexOf('wx:else\n  class="n ')
+  assert.ok(inputStart > 0 && defaultStart > inputStart)
+  const inputBlock = wxml.slice(inputStart, defaultStart)
+  const defaultBlock = wxml.slice(defaultStart)
+  assert.ok(inputBlock.includes("class=\"n {{node.bd ? 'hb' : ''}}\""))
+  assert.ok(defaultBlock.includes("class=\"n {{node.bd ? 'hb' : ''}}\""))
+
+  // `.hb` and `.hl` both reset `--bw`/`--bs`/`--bc` so parent borders never leak into nested bordered children.
+  const hbRule = wxss.match(/\.hb\s*\{[\s\S]*?\}/)
+  const hbAfterRule = wxss.match(/\.hb::after\s*\{[\s\S]*?\}/)
+  const hlRule = wxss.match(/\.hl\s*\{[\s\S]*?\}/)
+  assert.ok(hbRule, 'expected .hb rule in index.wxss')
+  assert.ok(hbAfterRule, 'expected .hb::after rule in index.wxss')
+  assert.ok(hlRule, 'expected .hl rule in index.wxss')
+
+  for (const [name, rule] of [
+    ['.hb', hbRule[0]],
+    ['.hl', hlRule[0]],
+  ]) {
+    for (const reset of ['--bw: 0;', '--bs: solid;', '--bc: transparent;']) {
+      assert.ok(rule.includes(reset), `missing ${reset} reset in ${name} rule`)
+    }
+  }
+  for (const prop of [
+    'content: "";',
+    'position: absolute;',
+    'left: 0;',
+    'top: 0;',
+    'width: 100%;',
+    'height: 100%;',
+    'box-sizing: border-box;',
+    'border-radius: inherit;',
+    'pointer-events: none;',
+    'border-width: var(--bw);',
+    'border-style: var(--bs);',
+    'border-color: var(--bc);',
+  ]) {
+    assert.ok(hbAfterRule[0].includes(prop), `missing ${prop} in .hb::after rule`)
+  }
+  for (const prop of ['border-width: var(--bw);', 'border-style: var(--bs);', 'border-color: var(--bc);']) {
+    assert.ok(hlRule[0].includes(prop), `missing ${prop} in .hl rule`)
+  }
+  const svRule = wxss.match(/\.sv\s*\{[\s\S]*?\}/)
+  assert.ok(svRule && svRule[0].includes('border-radius: inherit;'))
 })

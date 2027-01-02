@@ -109,7 +109,7 @@ fn css(values: &AnimValues, statics: Option<&Transform>) -> String {
         let _ = write!(out, "background-color:{};", color(c));
     }
     if let Some(c) = values.border_color {
-        let _ = write!(out, "border-color:{};", color(c));
+        let _ = write!(out, "--bc:{};", color(c));
     }
     if values.transform.iter().any(Option::is_some) {
         let base = statics.copied().unwrap_or(Transform::IDENTITY);
@@ -119,4 +119,18 @@ fn css(values: &AnimValues, statics: Option<&Transform>) -> String {
         let _ = write!(out, "transform:{t};");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use nsh_core::Color;
+
+    use super::*;
+
+    #[test]
+    fn animated_border_color_updates_custom_property() {
+        let mut values = AnimValues::default();
+        values.border_color = Some(Color(0x1122_33ff));
+        assert_eq!(css(&values, None), "--bc:rgb(17,34,51);");
+    }
 }

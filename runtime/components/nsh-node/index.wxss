@@ -3,6 +3,49 @@
   position: absolute;
   box-sizing: border-box;
 }
+/* A bordered scroll view fills its outer `.hb` wrapper so the border
+   overlay stays fixed over the viewport without shifting `.content`. */
+.sv {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: inherit;
+}
+/* Bordered container views draw borders on `::after` over children so CSS
+   borders do not inset the padding-box origin of absolutely positioned
+   children. Resetting `--bw`/`--bs`/`--bc` here prevents parent borders
+   from leaking into nested bordered views. */
+.hb {
+  --bw: 0;
+  --bs: solid;
+  --bc: transparent;
+}
+.hb::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: inherit;
+  pointer-events: none;
+  border-width: var(--bw);
+  border-style: var(--bs);
+  border-color: var(--bc);
+}
+/* Childless leaf media (`<image>`, `<video>`) apply border properties directly. */
+.hl {
+  --bw: 0;
+  --bs: solid;
+  --bc: transparent;
+  border-width: var(--bw);
+  border-style: var(--bs);
+  border-color: var(--bc);
+}
 .content {
   position: relative;
 }

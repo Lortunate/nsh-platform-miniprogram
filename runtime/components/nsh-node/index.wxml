@@ -2,8 +2,27 @@
      children follow in drawing order. Handlers are bound only where the
      node takes the event, so a tap reaches the innermost view that takes
      presses; the events bubble to the page by themselves (`composed`). -->
+<view
+  wx:if="{{node.k === 'scroll' && node.bd}}"
+  class="n hb"
+  style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
+>
+  <scroll-view
+    class="sv"
+    scroll-x="{{node.h}}"
+    scroll-y="{{!node.h}}"
+    scroll-top="{{node.so ? node.so[1] : ''}}"
+    scroll-left="{{node.so ? node.so[0] : ''}}"
+    scroll-with-animation="{{node.so ? node.so[2] : false}}"
+    bindscroll="onScroll"
+  >
+    <view class="content" style="width:{{node.cs ? node.cs[0] : node.f[2]}}px;height:{{node.cs ? node.cs[1] : node.f[3]}}px">
+      <nsh-node wx:for="{{node.c}}" wx:key="id" node="{{item}}" />
+    </view>
+  </scroll-view>
+</view>
 <scroll-view
-  wx:if="{{node.k === 'scroll'}}"
+  wx:elif="{{node.k === 'scroll'}}"
   class="n"
   style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
   scroll-x="{{node.h}}"
@@ -19,7 +38,7 @@
 </scroll-view>
 <image
   wx:elif="{{node.k === 'image'}}"
-  class="n"
+  class="n {{node.bd ? 'hl' : ''}}"
   style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
   src="{{node.im ? node.im.src : ''}}"
   mode="{{node.im ? node.im.mode : 'aspectFill'}}"
@@ -28,7 +47,7 @@
 <video
   wx:elif="{{node.k === 'video'}}"
   id="nsh-v-{{node.id}}"
-  class="n"
+  class="n {{node.bd ? 'hl' : ''}}"
   style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
   src="{{node.vd ? node.vd.src : ''}}"
   poster="{{node.vd ? node.vd.poster : ''}}"
@@ -42,7 +61,7 @@
 />
 <view
   wx:elif="{{node.k === 'input'}}"
-  class="n"
+  class="n {{node.bd ? 'hb' : ''}}"
   style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
 >
   <block wx:if="{{node.in}}">
@@ -93,7 +112,7 @@
 </view>
 <view
   wx:else
-  class="n"
+  class="n {{node.bd ? 'hb' : ''}}"
   style="left:{{page ? 0 : node.f[0]}}px;top:{{page ? 0 : node.f[1]}}px;width:{{node.f[2]}}px;height:{{node.f[3]}}px;{{node.s}}{{node.a || ''}}"
   catchtap="{{node.p ? 'onTap' : ''}}"
   catchlongpress="{{node.lp ? 'onLongPress' : ''}}"

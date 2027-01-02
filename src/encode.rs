@@ -10,7 +10,7 @@
 //! | `r` | id | detach a view, keeping it |
 //! | `d` | id | destroy a view |
 //! | `f` | id, x, y, width, height | the frame, in the parent (px) |
-//! | `s` | id, css | the view's decoration as inline CSS |
+//! | `s` | id, css, tint?, border? | the view's decoration as inline CSS (with `--bw`/`--bs`/`--bc` border custom properties), with optional `1` border flag at index 4 (trailing absent parts omitted) |
 //! | `t` | id, text | the lines of a text: `{ font, color, lineHeight, x, y, lines: [[text, x, y]] }` |
 //! | `e` | id, events | the events it reports ([`events`]: bits) |
 //! | `sc` | id, horizontal | a scroll view's axis |
@@ -26,8 +26,8 @@
 use std::fmt::Write as _;
 
 use nsh_core::{
-    BorderStyle, Color, EventKind, MountBatch, MountItem, NativeProps, ResizeMode, ViewKind,
-    ViewStyle,
+    BorderStyle, Borders, Color, EventKind, MountBatch, MountItem, NativeProps, Points, ResizeMode,
+    ViewKind, ViewStyle,
 };
 use serde_json::{Value, json};
 
@@ -49,6 +49,8 @@ pub fn batch(batch: &MountBatch) -> Value {
 }
 
 /// One item's operation, if this platform shows it.
+// Keep out-of-line so `Sink::submit` and `batch` share one dispatch body in wasm32.
+#[inline(never)]
 pub fn item(item: &MountItem) -> Option<Value> {
     Some(match item {
         MountItem::Create { id, kind } => json!(["c", id, kind_name(*kind)]),
@@ -67,7 +69,15 @@ pub fn item(item: &MountItem) -> Option<Value> {
             round(frame.size.width.0),
             round(frame.size.height.0)
         ]),
-        MountItem::ViewStyle { id, style } => json!(["s", id, css(style)]),
+        MountItem::ViewStyle { id, style } => {
+            let (css, has_border) = encode_style(style);
+            let mut op = vec![Value::from("s"), Value::from(*id), Value::from(css)];
+            if has_border {
+                op.push(Value::Null);
+                op.push(Value::from(1));
+            }
+            Value::Array(op)
+        }
         MountItem::Text {
             id,
             layout,
@@ -263,25 +273,106 @@ fn round(v: f32) -> f64 {
     (f64::from(v) * 100.0).round() / 100.0
 }
 
-/// A color as CSS (`rgba(…)`).
-pub fn color(c: Color) -> String {
+fn write_color(out: &mut String, c: Color) {
     let [r, g, b, a] = c.0.to_be_bytes();
     if a == 255 {
-        format!("rgb({r},{g},{b})")
+        let _ = write!(out, "rgb({r},{g},{b})");
     } else {
-        format!("rgba({r},{g},{b},{})", round(f32::from(a) / 255.0))
+        let _ = write!(out, "rgba({r},{g},{b},{})", round(f32::from(a) / 255.0));
     }
 }
 
-/// A view's decoration as inline CSS: background, corners, borders,
-/// opacity, clipping, hiding.
-pub fn css(style: &ViewStyle) -> String {
+/// A color as CSS (`rgba(…)`).
+pub fn color(c: Color) -> String {
+    let mut out = String::new();
+    write_color(&mut out, c);
+    out
+}
+
+/// Writes border CSS custom properties (`--bw`, `--bs`, `--bc`) into `out` and
+/// returns `true` when at least one side has a positive width.
+fn write_border(out: &mut String, borders: &Borders) -> bool {
+    let px = [
+        borders.widths.top,
+        borders.widths.right,
+        borders.widths.bottom,
+        borders.widths.left,
+    ]
+    .map(|w| if w > Points::ZERO { round(w.0) } else { 0.0 });
+    if !px.iter().any(|&v| v > 0.0) {
+        return false;
+    }
+
+    let write_px = |out: &mut String, v: f64| {
+        if v > 0.0 {
+            let _ = write!(out, "{v}px");
+        } else {
+            out.push('0');
+        }
+    };
+    out.push_str("--bw:");
+    if px[0] == px[1] && px[1] == px[2] && px[2] == px[3] {
+        write_px(out, px[0]);
+    } else if px[0] == px[2] && px[1] == px[3] {
+        write_px(out, px[0]);
+        out.push(' ');
+        write_px(out, px[1]);
+    } else if px[1] == px[3] {
+        write_px(out, px[0]);
+        out.push(' ');
+        write_px(out, px[1]);
+        out.push(' ');
+        write_px(out, px[2]);
+    } else {
+        for (i, v) in px.into_iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            write_px(out, v);
+        }
+    }
+    out.push(';');
+
+    match borders.style {
+        BorderStyle::Solid => {}
+        BorderStyle::Dashed => out.push_str("--bs:dashed;"),
+        BorderStyle::Dotted => out.push_str("--bs:dotted;"),
+    }
+
+    let mut visible_colors = px
+        .into_iter()
+        .zip(borders.colors)
+        .filter_map(|(v, c)| (v > 0.0).then_some(c));
+    let first = visible_colors.next();
+    out.push_str("--bc:");
+    match first {
+        Some(c) if visible_colors.all(|other| other == c) => write_color(out, c),
+        _ => {
+            for (i, (v, c)) in px.into_iter().zip(borders.colors).enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                if v > 0.0 {
+                    write_color(out, c);
+                } else {
+                    out.push_str("transparent");
+                }
+            }
+        }
+    }
+    out.push(';');
+    true
+}
+
+fn encode_style(style: &ViewStyle) -> (String, bool) {
     let mut out = String::new();
     if style.background_color.0 & 0xff != 0 {
-        let _ = write!(out, "background-color:{};", color(style.background_color));
+        out.push_str("background-color:");
+        write_color(&mut out, style.background_color);
+        out.push(';');
     }
     let corners = style.corner_radius;
-    let radius = |r: Option<nsh_core::Points>| round(r.unwrap_or(style.border_radius).0);
+    let radius = |r: Option<Points>| round(r.unwrap_or(style.border_radius).0);
     let radii = [
         radius(corners.top_left),
         radius(corners.top_right),
@@ -299,28 +390,7 @@ pub fn css(style: &ViewStyle) -> String {
             );
         }
     }
-    let borders = &style.borders;
-    let kind = match borders.style {
-        BorderStyle::Solid => "solid",
-        BorderStyle::Dashed => "dashed",
-        BorderStyle::Dotted => "dotted",
-    };
-    let widths = borders.widths;
-    for (side, width, c) in [
-        ("top", widths.top, borders.colors[0]),
-        ("right", widths.right, borders.colors[1]),
-        ("bottom", widths.bottom, borders.colors[2]),
-        ("left", widths.left, borders.colors[3]),
-    ] {
-        if width.0 > 0.0 {
-            let _ = write!(
-                out,
-                "border-{side}:{}px {kind} {};",
-                round(width.0),
-                color(c)
-            );
-        }
-    }
+    let has_border = write_border(&mut out, &style.borders);
     if style.opacity < 1.0 {
         let _ = write!(out, "opacity:{};", round(style.opacity));
     }
@@ -331,7 +401,17 @@ pub fn css(style: &ViewStyle) -> String {
         out.push_str("visibility:hidden;");
     }
     crate::effects::write(&mut out, style);
-    out
+    (out, has_border)
+}
+
+/// A view's decoration as inline CSS: background, corners, border custom
+/// properties (`--bw`, `--bs`, `--bc`), opacity, clipping, hiding.
+///
+/// Borders are written as custom properties rather than direct `border-*`
+/// declarations so container views can draw them in `.hb::after` without
+/// shifting the padding-box origin of absolutely positioned children.
+pub fn css(style: &ViewStyle) -> String {
+    encode_style(style).0
 }
 
 #[cfg(test)]
@@ -419,5 +499,214 @@ mod tests {
         assert_eq!(op[2]["muted"], true);
         assert_eq!(op[2]["rate"], 1.5);
         assert!(op[2].get("volume").is_none());
+    }
+
+    #[test]
+    fn borders_encode_as_custom_properties_with_flag() {
+        // Uniform 4-sided solid border collapses --bw to 1 value, omits --bs, and uses a single --bc.
+        let mut uniform = ViewStyle {
+            background_color: Color(0x2466_48ff),
+            border_radius: Points(12.0),
+            ..ViewStyle::default()
+        };
+        uniform.borders.widths.top = Points(1.0);
+        uniform.borders.widths.right = Points(1.0);
+        uniform.borders.widths.bottom = Points(1.0);
+        uniform.borders.widths.left = Points(1.0);
+        uniform.borders.colors = [Color(0x1122_33ff); 4];
+        assert_eq!(
+            css(&uniform),
+            "background-color:rgb(36,102,72);border-radius:12px;--bw:1px;--bc:rgb(17,34,51);"
+        );
+
+        // 2-value width shorthand (top == bottom && right == left) with dashed style.
+        let mut two_val = ViewStyle::default();
+        two_val.borders.widths.top = Points(2.0);
+        two_val.borders.widths.right = Points(0.0);
+        two_val.borders.widths.bottom = Points(2.0);
+        two_val.borders.widths.left = Points(0.0);
+        two_val.borders.colors = [
+            Color(0x1122_33ff),
+            Color(0x9999_99ff),
+            Color(0x1122_33ff),
+            Color(0x8888_88ff),
+        ];
+        two_val.borders.style = BorderStyle::Dashed;
+        assert_eq!(css(&two_val), "--bw:2px 0;--bs:dashed;--bc:rgb(17,34,51);");
+
+        // 3-value width shorthand (right == left) for single-side and top/horizontal/bottom borders.
+        let mut top_only = ViewStyle::default();
+        top_only.borders.widths.top = Points(1.5);
+        top_only.borders.colors[0] = Color(0xff00_00ff);
+        assert_eq!(css(&top_only), "--bw:1.5px 0 0;--bc:rgb(255,0,0);");
+
+        let mut three_val = ViewStyle::default();
+        three_val.borders.widths.top = Points(2.0);
+        three_val.borders.widths.right = Points(1.0);
+        three_val.borders.widths.bottom = Points(3.0);
+        three_val.borders.widths.left = Points(1.0);
+        three_val.borders.colors = [Color(0x1122_33ff); 4];
+        three_val.borders.style = BorderStyle::Dotted;
+        assert_eq!(
+            css(&three_val),
+            "--bw:2px 1px 3px;--bs:dotted;--bc:rgb(17,34,51);"
+        );
+
+        // 4-value widths and per-side colors (transparent for zero-width side).
+        let mut multi = ViewStyle {
+            background_color: Color(0x2466_48ff),
+            border_radius: Points(12.0),
+            ..ViewStyle::default()
+        };
+        multi.borders.widths.top = Points(1.0);
+        multi.borders.widths.right = Points(1.0);
+        multi.borders.widths.bottom = Points(4.0 / 3.0);
+        multi.borders.widths.left = Points(0.0);
+        multi.borders.colors = [
+            Color(0x1122_33ff),
+            Color(0x4455_6680),
+            Color(0x7788_99ff),
+            Color(0x0000_00ff),
+        ];
+        multi.borders.style = BorderStyle::Dashed;
+        assert_eq!(
+            css(&multi),
+            "background-color:rgb(36,102,72);border-radius:12px;--bw:1px 1px 1.33px 0;--bs:dashed;--bc:rgb(17,34,51) rgba(68,85,102,0.5) rgb(119,136,153) transparent;"
+        );
+
+        let batch_val = batch(&MountBatch {
+            items: vec![
+                MountItem::ViewStyle {
+                    id: 5,
+                    style: Box::new(uniform),
+                },
+                MountItem::ViewStyle {
+                    id: 6,
+                    style: Box::new(ViewStyle::default()),
+                },
+                MountItem::ViewStyle {
+                    id: 7,
+                    style: Box::new(multi),
+                },
+            ],
+        });
+        assert_eq!(
+            batch_val,
+            json!([
+                [
+                    "s",
+                    5,
+                    "background-color:rgb(36,102,72);border-radius:12px;--bw:1px;--bc:rgb(17,34,51);",
+                    null,
+                    1
+                ],
+                ["s", 6, ""],
+                [
+                    "s",
+                    7,
+                    "background-color:rgb(36,102,72);border-radius:12px;--bw:1px 1px 1.33px 0;--bs:dashed;--bc:rgb(17,34,51) rgba(68,85,102,0.5) rgb(119,136,153) transparent;",
+                    null,
+                    1
+                ]
+            ])
+        );
+        let ops = batch_val.as_array().unwrap();
+        assert_eq!(ops[0].as_array().unwrap().len(), 5);
+        assert!(ops[0][3].is_null());
+        assert_eq!(ops[0][4], 1);
+        assert_eq!(ops[1].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn border_overlay_emits_and_clears_via_runtime() {
+        use nsh_core::{element::Root, prelude::*};
+
+        use crate::{Device, Runtime, text::ApproxMeasure};
+
+        #[component]
+        fn BorderToggle() -> impl IntoElement {
+            let bordered = signal(true);
+            view()
+                .on_press(move || bordered.update(|v| *v = !*v))
+                .border(move || if bordered.get() { px(1.5) } else { px(0.0) })
+                .border_color(rgb(0x112233))
+                .rounded(px(8.0))
+                .child(view().w(px(16.0)).h(px(16.0)))
+        }
+
+        let mut runtime = Runtime::start(
+            Root::of::<BorderToggle>(),
+            Vec::new(),
+            Device::default(),
+            ApproxMeasure,
+        )
+        .unwrap();
+        let first = runtime.pump();
+        let ops: Vec<Value> = first
+            .batches
+            .iter()
+            .flat_map(|b| b.as_array().unwrap().clone())
+            .collect();
+        assert!(
+            ops.iter().all(|op| op[0] != "bd"),
+            "separate bd ops must not be emitted: {ops:?}"
+        );
+        let box_id = ops
+            .iter()
+            .find(|op| op[0] == "e" && op[2].as_u64().unwrap() & 1 == 1)
+            .map(|op| op[1].as_u64().unwrap() as u32)
+            .expect("a pressable bordered view");
+        let style_op = ops
+            .iter()
+            .rev()
+            .find(|op| op[0] == "s" && op[1] == box_id)
+            .expect("a view style op");
+        assert_eq!(style_op.as_array().unwrap().len(), 5);
+        let style_css = style_op[2].as_str().unwrap();
+        assert!(
+            !style_css.contains("border-top:"),
+            "container css must not include direct border declarations: {style_op:?}"
+        );
+        assert!(
+            style_css.contains("border-radius:8px;"),
+            "container css must keep border-radius: {style_op:?}"
+        );
+        assert!(
+            style_css.contains("--bw:1.5px;--bc:rgb(17,34,51);"),
+            "container css must encode border custom properties: {style_op:?}"
+        );
+        assert!(
+            style_op[3].is_null(),
+            "slot 3 is reserved as null: {style_op:?}"
+        );
+        assert_eq!(style_op[4], 1, "slot 4 must carry border flag 1");
+        assert!(
+            ops.iter()
+                .filter(|op| op[0] == "s" && op[1] != box_id)
+                .all(|op| op.as_array().unwrap().len() == 3),
+            "plain views must emit 3-element s ops: {ops:?}"
+        );
+
+        let cleared = runtime.event(box_id, "onPress");
+        let next_ops: Vec<Value> = cleared
+            .batches
+            .iter()
+            .flat_map(|b| b.as_array().unwrap().clone())
+            .collect();
+        let cleared_style = next_ops
+            .iter()
+            .rev()
+            .find(|op| op[0] == "s" && op[1] == box_id)
+            .expect("a cleared view style op");
+        assert_eq!(
+            cleared_style.as_array().unwrap().len(),
+            3,
+            "borderless update must omit trailing border slot: {cleared_style:?}"
+        );
+        let cleared_css = cleared_style[2].as_str().unwrap();
+        assert!(cleared_css.contains("border-radius:8px;"));
+        assert!(!cleared_css.contains("--bw:"));
+        assert!(!cleared_css.contains("--bc:"));
+        assert!(!cleared_css.contains("border-top:"));
     }
 }
